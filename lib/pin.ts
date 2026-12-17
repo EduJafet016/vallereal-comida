@@ -1,25 +1,19 @@
-import crypto from "node:crypto";
-
-const KEYLEN = 32;
+import crypto from "crypto";
 
 export function hashPin(pin: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(pin, salt, KEYLEN).toString("hex");
-  return `${salt}:${derived}`;
+  const hash = crypto.scryptSync(pin, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
 }
 
-export function verifyPin(pin: string, storedHash: string): boolean {
-  // Soporte temporal por si algún usuario todavía tiene el PIN en texto plano durante la migración
-  if (!storedHash.includes(":")) {
-    return pin === storedHash;
-  }
+export function verifyPin(pin: string, stored: string): boolean {
+  if (!stored || !stored.includes(":")) return false;
+  const [salt, keyHex] = stored.split(":");
+  if (!salt || !keyHex) return false;
 
-  const [salt, originalHex] = storedHash.split(":");
-  if (!salt || !originalHex) return false;
+  const derived = crypto.scryptSync(pin, salt, 64);
+  const keyBuf = Buffer.from(keyHex, "hex");
+  if (derived.length !== keyBuf.length) return false;
 
-  const derived = crypto.scryptSync(pin, salt, KEYLEN);
-  const original = Buffer.from(originalHex, "hex");
-
-  if (derived.length !== original.length) return false;
-  return crypto.timingSafeEqual(derived, original);
+  return crypto.timingSafeEqual(derived, keyBuf);
 }
