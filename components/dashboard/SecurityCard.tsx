@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import { Tenant } from '@/types';
 import { Shield, KeyRound, Loader2, LogOut } from 'lucide-react';
 
@@ -19,36 +18,47 @@ export function SecurityCard({ tenant, onPinUpdated }: Props) {
 
   const handleUpdatePin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPin.length < 4) {
-      alert('El PIN debe tener al menos 4 caracteres.');
+    const cleanPin = newPin.replace(/\D/g, '');
+    if (cleanPin.length !== 4) {
+      alert('El PIN debe ser de 4 dígitos.');
       return;
     }
 
     setSaving(true);
-    const { error } = await supabase
-      .from('tenants')
-      .update({ admin_pin: newPin })
-      .eq('id', tenant.id);
+    try {
+      const res = await fetch('/api/auth/update-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: tenant.id,
+          adminToken: tenant.admin_token,
+          newPin: cleanPin,
+        }),
+      });
 
-    if (error) {
-      alert(`Error al actualizar PIN: ${error.message}`);
-    } else {
-      onPinUpdated(newPin);
-      setNewPin('');
-      setIsEditingPin(false);
-      alert('PIN de seguridad actualizado con éxito.');
+      const data = await res.json();
+
+      if (!res.ok) {
+        alert(`Error al actualizar PIN: ${data.error}`);
+      } else {
+        onPinUpdated('••••');
+        setNewPin('');
+        setIsEditingPin(false);
+        alert('PIN de seguridad actualizado con éxito.');
+      }
+    } catch {
+      alert('Error de conexión al actualizar el PIN.');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const handleLogout = () => {
-    // Eliminar las llaves de acceso y el registro activo del navegador
     localStorage.removeItem(`auth_token_${tenant.admin_token}`);
     sessionStorage.removeItem(`auth_token_${tenant.admin_token}`);
     localStorage.removeItem('current_tenant_token');
     sessionStorage.removeItem('current_tenant_token');
 
-    // Redirigir al home público
     router.push('/');
   };
 
@@ -78,12 +88,11 @@ export function SecurityCard({ tenant, onPinUpdated }: Props) {
                 <p className="text-[11px] text-slate-500">Protege la administración de tu local</p>
               </div>
             </div>
-            <span className="text-xs font-mono font-bold bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700">
-              {tenant.admin_pin || '----'}
+            <span className="text-xs font-mono font-bold bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 tracking-widest">
+              ••••
             </span>
           </div>
 
-          {/* Botón de Cerrar Sesión Integrado */}
           <button
             onClick={handleLogout}
             className="w-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/60 font-bold py-2.5 rounded-xl text-xs transition-all shadow-2xs active:scale-[0.98] flex items-center justify-center gap-1.5 cursor-pointer"
@@ -95,15 +104,17 @@ export function SecurityCard({ tenant, onPinUpdated }: Props) {
       ) : (
         <form onSubmit={handleUpdatePin} className="space-y-3 pt-1">
           <div>
-            <label className="text-xs font-semibold text-slate-700 block mb-1">Nuevo PIN de Seguridad</label>
+            <label className="text-xs font-semibold text-slate-700 block mb-1">
+              Nuevo PIN de Seguridad (4 dígitos)
+            </label>
             <input
-              type="text"
+              type="password"
               required
-              maxLength={10}
+              maxLength={4}
               placeholder="Ej. 1234"
               value={newPin}
-              onChange={(e) => setNewPin(e.target.value)}
-              className="w-full p-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs text-slate-900 font-medium focus:ring-2 focus:ring-[#007A55] focus:outline-none"
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+              className="w-full p-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-xs text-slate-900 font-mono font-bold tracking-widest focus:ring-2 focus:ring-[#007A55] focus:outline-none"
             />
           </div>
           <button

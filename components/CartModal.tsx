@@ -4,13 +4,13 @@ import { useState } from 'react';
 import { useCartState, useCartDispatch } from '../context/CartContext';
 import { generateWhatsAppLink } from '../lib/whatsapp';
 import { Tenant } from '../types';
-import { X, Plus, Minus, Trash2, Send, Sparkles, MapPin, User, FileText, ShoppingBag, Bike, CheckCircle2 } from 'lucide-react';
+import { X, Plus, Minus, Trash2, Send, Sparkles, MapPin, User, FileText, ShoppingBag, Bike, CheckCircle2, Banknote, CreditCard } from 'lucide-react';
 import { useCustomerData } from '../hooks/useCustomerData';
 
 interface CartModalProps {
   isOpen: boolean;
   onClose: () => void;
-  tenant: Tenant;
+  tenant: Tenant & { acepta_transferencia?: boolean }; // Se añade la propiedad opcional
 }
 
 export default function CartModal({ isOpen, onClose, tenant }: CartModalProps) {
@@ -26,6 +26,10 @@ export default function CartModal({ isOpen, onClose, tenant }: CartModalProps) {
 
   const [deliveryType, setDeliveryType] = useState<'delivery' | 'pickup'>('delivery');
   const [orderNotes, setOrderNotes] = useState('');
+  
+  // Nuevos estados para el pago
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer'>('cash');
+  const [paymentAmount, setPaymentAmount] = useState('');
 
   if (!isOpen) return null;
 
@@ -49,6 +53,13 @@ export default function CartModal({ isOpen, onClose, tenant }: CartModalProps) {
 
     if (!customerName.trim()) return alert('Por favor ingresa tu nombre.');
     if (isDelivery && !address.trim()) return alert('Por favor ingresa tu dirección de entrega.');
+    
+    // Validación del monto de pago
+    if (paymentMethod === 'cash' && paymentAmount) {
+      if (Number(paymentAmount) < total) {
+        return alert(`El monto con el que pagas debe ser al menos el total ($${total.toFixed(2)})`);
+      }
+    }
 
     saveCustomerData({
       name: customerName.trim(),
@@ -56,13 +67,25 @@ export default function CartModal({ isOpen, onClose, tenant }: CartModalProps) {
       zone,
     });
 
+    // Formatear el detalle del pago para concatenarlo en las notas
+    let paymentDetail = '';
+    if (paymentMethod === 'transfer') {
+      paymentDetail = '\n\n💳 *Método de pago:* Transferencia\n_(Solicitaré cuenta para depositar)_';
+    } else {
+      const change = paymentAmount ? (Number(paymentAmount) - total).toFixed(2) : '0.00';
+      const amountText = paymentAmount ? `$${paymentAmount}` : 'Pago exacto';
+      paymentDetail = `\n\n💵 *Método de pago:* Efectivo\n*Pago con:* ${amountText}\n*Cambio a llevar:* $${change}`;
+    }
+
+    const finalNotes = `${orderNotes.trim()}${paymentDetail}`;
+
     const whatsappUrl = generateWhatsAppLink(
       tenant,
       items,
       {
         name: customerName.trim(),
         address: isDelivery ? address.trim() : 'Pasa a recoger al local',
-        notes: orderNotes.trim(),
+        notes: finalNotes, // Enviamos las notas combinadas con el pago
         deliveryType,
         zone,
       },
@@ -116,6 +139,12 @@ export default function CartModal({ isOpen, onClose, tenant }: CartModalProps) {
                 tenant={tenant}
                 isDelivery={isDelivery}
                 onSubmit={handleSendOrder}
+                // Nuevos props
+                paymentMethod={paymentMethod}
+                setPaymentMethod={setPaymentMethod}
+                paymentAmount={paymentAmount}
+                setPaymentAmount={setPaymentAmount}
+                total={total}
               />
               
               <OrderSummary 
@@ -185,9 +214,14 @@ interface OrderFormProps {
   setAddress: (address: string) => void;
   orderNotes: string;
   setOrderNotes: (notes: string) => void;
-  tenant: Tenant;
+  tenant: Tenant & { acepta_transferencia?: boolean };
   isDelivery: boolean;
   onSubmit: (e: React.FormEvent) => void;
+  paymentMethod: 'cash' | 'transfer';
+  setPaymentMethod: (method: 'cash' | 'transfer') => void;
+  paymentAmount: string;
+  setPaymentAmount: (amount: string) => void;
+  total: number;
 }
 
 interface OrderSummaryProps {
@@ -212,7 +246,6 @@ function CartItemList({ items, dispatch }: CartItemListProps) {
             <div className="flex-1 pr-3">
               <h4 className="font-black text-sm text-slate-900">{item.product.name}</h4>
               
-              {/* --- VARIANTE SELECCIONADA (Ej. 7 pz, 14 pz) --- */}
               {item.selectedVariant && (
                 <div className="mt-1">
                   <span className="inline-block bg-slate-100 text-slate-700 text-[10px] font-extrabold px-2 py-0.5 rounded-md border border-slate-200">
@@ -221,7 +254,6 @@ function CartItemList({ items, dispatch }: CartItemListProps) {
                 </div>
               )}
 
-              {/* Modificadores / Salsas */}
               {item.selectedModifiers && item.selectedModifiers.length > 0 && (
                 <div className="flex flex-wrap gap-1 mt-1">
                   {item.selectedModifiers.map((mod, optIndex) => (
@@ -232,7 +264,6 @@ function CartItemList({ items, dispatch }: CartItemListProps) {
                 </div>
               )}
 
-              {/* Notas */}
               {item.notes && (
                 <p className="text-[11px] text-slate-400 italic mt-0.5">Nota: {item.notes}</p>
               )}
@@ -269,7 +300,8 @@ function CartItemList({ items, dispatch }: CartItemListProps) {
 function OrderForm({ 
   setDeliveryType, hasSavedData, zone, setZone, 
   customerName, setCustomerName, address, setAddress, 
-  orderNotes, setOrderNotes, tenant, isDelivery, onSubmit 
+  orderNotes, setOrderNotes, tenant, isDelivery, onSubmit,
+  paymentMethod, setPaymentMethod, paymentAmount, setPaymentAmount, total
 }: OrderFormProps) {
   return (
     <form id="order-form" onSubmit={onSubmit} className="space-y-5">
@@ -370,8 +402,50 @@ function OrderForm({
           </div>
         )}
 
+        {/* --- NUEVA SECCIÓN DE MÉTODO DE PAGO --- */}
+        <div className="pt-2">
+          <label className="text-[11px] font-black text-slate-400 uppercase tracking-wider block mb-2">Método de Pago *</label>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setPaymentMethod('cash')}
+              className={`py-3 px-4 text-xs font-black rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-center gap-2.5 ${paymentMethod === 'cash' ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950 shadow-sm ring-4 ring-emerald-600/10' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
+            >
+              <Banknote className={`w-4 h-4 ${paymentMethod === 'cash' ? 'text-emerald-600' : 'text-slate-400'}`} /> Efectivo
+            </button>
+            
+            {tenant.acepta_transferencia && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentMethod('transfer');
+                  setPaymentAmount(''); // Limpiar monto si cambia
+                }}
+                className={`py-3 px-4 text-xs font-black rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-center gap-2.5 ${paymentMethod === 'transfer' ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950 shadow-sm ring-4 ring-emerald-600/10' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
+              >
+                <CreditCard className={`w-4 h-4 ${paymentMethod === 'transfer' ? 'text-emerald-600' : 'text-slate-400'}`} /> Transferencia
+              </button>
+            )}
+          </div>
+
+          {/* Input para el monto en efectivo */}
+          {paymentMethod === 'cash' && (
+            <div className="relative flex items-center mt-3">
+              <span className="absolute left-4 font-black text-slate-400 pointer-events-none">$</span>
+              <input
+                type="number"
+                placeholder={`¿Con cuánto pagas? (Total: $${total.toFixed(2)})`}
+                value={paymentAmount}
+                onChange={(e) => setPaymentAmount(e.target.value)}
+                className="w-full pl-8 pr-4 py-3 text-sm text-slate-900 font-bold bg-slate-50 placeholder:text-slate-400 border border-slate-200 rounded-2xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 focus:bg-white transition-all shadow-inner"
+              />
+            </div>
+          )}
+        </div>
+        {/* --------------------------------------- */}
+
         <div>
-          <label className="text-[11px] font-black text-slate-400 uppercase tracking-wider block mb-1.5">Notas adicionales (Opcional)</label>
+          <label className="text-[11px] font-black text-slate-400 uppercase tracking-wider block mb-1.5 mt-2">Notas adicionales (Opcional)</label>
           <div className="relative">
             <FileText className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
             <textarea

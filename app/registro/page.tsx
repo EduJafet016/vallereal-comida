@@ -1,20 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import { Store, Check, Copy, ArrowRight, ShieldCheck, Phone, KeyRound, FileText, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
-
-const formatToSlug = (text: string) => {
-  return text
-    .toLowerCase()
-    .trim()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-};
 
 export default function RegisterTenantPage() {
   const [name, setName] = useState('');
@@ -28,7 +16,6 @@ export default function RegisterTenantPage() {
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Handlers con sanitización de teclado numérico
   const handlePinChange = (val: string) => {
     const onlyNums = val.replace(/\D/g, '');
     if (onlyNums.length <= 4) {
@@ -56,43 +43,26 @@ export default function RegisterTenantPage() {
 
     setLoading(true);
 
-    const baseSlug = formatToSlug(name) || `local-${Date.now().toString().slice(-4)}`;
-    const generatedAdminToken = crypto.randomUUID();
-
-    const insertPayload = (targetSlug: string) => ({
-      name: name.trim(),
-      slug: targetSlug,
-      description: description.trim() || null,
-      whatsapp_number: whatsappNumber,
-      opening_time: openingTime,
-      closing_time: closingTime,
-      admin_pin: pin,
-      admin_token: generatedAdminToken,
-      is_active: true,
-    });
-
     try {
-      let { data, error } = await supabase
-        .from('tenants')
-        .insert([insertPayload(baseSlug)])
-        .select('admin_token');
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          phone: whatsappNumber,
+          pin,
+          description: description.trim() || null,
+          opening_time: openingTime,
+          closing_time: closingTime,
+        }),
+      });
 
-      if (error && (error.code === '23505' || error.message.includes('tenants_slug_key'))) {
-        const uniqueSlug = `${baseSlug}-${Math.random().toString(36).substring(2, 6)}`;
-        const secondTry = await supabase
-          .from('tenants')
-          .insert([insertPayload(uniqueSlug)])
-          .select('admin_token');
+      const data = await res.json();
 
-        data = secondTry.data;
-        error = secondTry.error;
-      }
-
-      if (error) {
-        console.error('Error de Supabase:', error);
-        alert(`No se pudo crear el local: ${error.message}`);
+      if (!res.ok) {
+        alert(`No se pudo crear el local: ${data.error}`);
       } else {
-        setCreatedToken(data && data[0]?.admin_token ? data[0].admin_token : generatedAdminToken);
+        setCreatedToken(data.admin_token);
       }
     } catch (err: unknown) {
       console.error('Error inesperado:', err);

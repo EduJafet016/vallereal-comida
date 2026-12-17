@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import { X, Wrench, Phone, Lock, ArrowRight, Loader2, HelpCircle, PlusCircle } from 'lucide-react';
 
 interface ServiceAuthModalProps {
@@ -46,7 +45,7 @@ export function ServiceAuthModal({ isOpen, onClose }: ServiceAuthModalProps) {
     return clean;
   };
 
-  // Iniciar sesión (CON PROTECCIÓN CONTRA FUERZA BRUTA)
+  // Iniciar sesión (delegado al servidor)
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
@@ -59,54 +58,24 @@ export function ServiceAuthModal({ isOpen, onClose }: ServiceAuthModalProps) {
 
     setLoggingIn(true);
     try {
-      // 1. Verificar si la cuenta está bloqueada (3 intentos en los últimos 30 min)
-      const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-      const { count: failedAttempts } = await supabase
-        .from('login_attempts')
-        .select('*', { count: 'exact', head: true })
-        .eq('identifier', finalPhone)
-        .eq('success', false)
-        .gt('attempted_at', thirtyMinutesAgo);
+      const res = await fetch('/api/auth/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'service',
+          identifier: finalPhone,
+          pin: loginPin,
+        }),
+      });
 
-      if (failedAttempts && failedAttempts >= 3) {
-        setLoginError("Demasiados intentos fallidos. Tu cuenta está bloqueada por 30 minutos.");
+      const data = await res.json();
+
+      if (!res.ok) {
+        setLoginError(data.error || 'No se pudo iniciar sesión.');
         setLoggingIn(false);
         return;
       }
 
-      // 2. Buscar al usuario
-      const { data, error } = await supabase
-        .from('service_providers')
-        .select('token, admin_pin')
-        .eq('phone', finalPhone)
-        .single();
-
-      if (error || !data) {
-        setLoginError('No se encontró ningún profesional con este número.');
-        setLoggingIn(false);
-        return;
-      }
-
-      // 3. Validar el PIN
-      if (data.admin_pin !== loginPin) {
-        // Registrar intento fallido
-        await supabase.from('login_attempts').insert({ identifier: finalPhone, success: false });
-        
-        const intentosRestantes = 2 - (failedAttempts || 0);
-        if (intentosRestantes > 0) {
-          setLoginError(`El PIN es incorrecto. Te quedan ${intentosRestantes} intento(s).`);
-        } else {
-          setLoginError("Has sido bloqueado por 30 minutos por seguridad.");
-        }
-        
-        setLoggingIn(false);
-        return;
-      }
-
-      // 4. Si el PIN es correcto, registrar éxito (para reiniciar el contador)
-      await supabase.from('login_attempts').insert({ identifier: finalPhone, success: true });
-
-      // Guardar sesión y redirigir
       const storage = rememberMe ? localStorage : sessionStorage;
       storage.setItem(`service_token_${data.token}`, 'true');
       storage.setItem('current_service_token', data.token);
@@ -120,7 +89,7 @@ export function ServiceAuthModal({ isOpen, onClose }: ServiceAuthModalProps) {
     }
   };
 
-  // Registrar nuevo servicio
+  // Registrar nuevo servicio (hasheado en servidor)
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalPhone = normalizePhone(regPhone);
@@ -130,47 +99,41 @@ export function ServiceAuthModal({ isOpen, onClose }: ServiceAuthModalProps) {
       return;
     }
 
+    if (regPin.length !== 4) {
+      alert('El PIN debe ser de 4 dígitos.');
+      return;
+    }
+
     setRegistering(true);
     try {
-      const { data: existingUser } = await supabase
-        .from('service_providers')
-        .select('token')
-        .eq('phone', finalPhone)
-        .maybeSingle();
+      const res = await fetch('/api/auth/register-service', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: regName,
+          profession: regProfession,
+          phone: finalPhone,
+          pin: regPin,
+        }),
+      });
 
-      if (existingUser) {
+      const data = await res.json();
+
+      if (res.status === 409 && data.code === 'EXISTS') {
         alert('Ya tienes una cuenta registrada con este número. Por favor, inicia sesión con tu PIN.');
-        setLoginPhone(regPhone); 
-        setActiveTab('login');   
+        setLoginPhone(regPhone);
+        setActiveTab('login');
         setRegistering(false);
         return;
       }
 
-      const newToken = Math.random().toString(36).substring(2) + Date.now().toString(36);
+      if (!res.ok) {
+        alert(`Error al registrar: ${data.error}`);
+      } else {
+        localStorage.setItem(`service_token_${data.token}`, 'true');
+        localStorage.setItem('current_service_token', data.token);
 
-      const { data, error } = await supabase
-        .from('service_providers')
-        .insert([
-          {
-            name: regName.trim(),
-            profession: regProfession,
-            description: 'Escribe aquí tu descripción y servicios ofrecidos.',
-            phone: finalPhone,
-            admin_pin: regPin,
-            icon: 'wrench',
-            token: newToken,
-          },
-        ])
-        .select()
-        .single();
-
-      if (error) {
-        alert(`Error al registrar: ${error.message}`);
-      } else if (data) {
-        localStorage.setItem(`service_token_${newToken}`, 'true');
-        localStorage.setItem('current_service_token', newToken);
-
-        router.push(`/services/dashboard/${newToken}`);
+        router.push(`/services/dashboard/${data.token}`);
         onClose();
       }
     } catch (err: unknown) {

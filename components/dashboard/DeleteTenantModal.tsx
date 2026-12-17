@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { Tenant } from '@/types';
-import { AlertTriangle, Trash2 } from 'lucide-react';
+import { AlertTriangle, Trash2, Loader2 } from 'lucide-react';
 
 interface Props {
   tenant: Tenant;
@@ -16,14 +16,32 @@ export function DeleteTenantModal({ tenant, token }: Props) {
   const [deleting, setDeleting] = useState(false);
 
   const handleDeleteTenant = async () => {
-    if (deletePinConfirm !== tenant.admin_pin) {
-      alert('El PIN de confirmación es incorrecto.');
-      return;
-    }
+    if (deletePinConfirm.length !== 4) return;
 
     setDeleting(true);
 
     try {
+      // 1. Verificar el PIN en el servidor
+      const verifyRes = await fetch('/api/auth/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'tenant',
+          identifier: tenant.whatsapp_number,
+          pin: deletePinConfirm,
+        }),
+      });
+
+      const verifyData = await verifyRes.json();
+
+      if (!verifyRes.ok) {
+        alert(verifyData.error || 'El PIN de confirmación es incorrecto.');
+        setDeletePinConfirm('');
+        setDeleting(false);
+        return;
+      }
+
+      // 2. Si el PIN es válido, proceder con la eliminación
       const { error } = await supabase
         .from('tenants')
         .delete()
@@ -33,6 +51,9 @@ export function DeleteTenantModal({ tenant, token }: Props) {
 
       alert('Tu restaurante ha sido eliminado correctamente.');
       localStorage.removeItem(`auth_token_${token}`);
+      sessionStorage.removeItem(`auth_token_${token}`);
+      localStorage.removeItem('current_tenant_token');
+      sessionStorage.removeItem('current_tenant_token');
       window.location.href = '/';
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error desconocido';
@@ -95,16 +116,23 @@ export function DeleteTenantModal({ tenant, token }: Props) {
                   setIsOpen(false);
                   setDeletePinConfirm('');
                 }}
-                className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl text-xs transition-all"
+                disabled={deleting}
+                className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-2.5 rounded-xl text-xs transition-all disabled:opacity-50"
               >
                 Cancelar
               </button>
               <button
                 onClick={handleDeleteTenant}
                 disabled={deleting || deletePinConfirm.length !== 4}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-xl text-xs transition-all shadow-md disabled:opacity-50"
+                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-xl text-xs transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                {deleting ? 'Eliminando...' : 'Sí, eliminar'}
+                {deleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Eliminando...
+                  </>
+                ) : (
+                  'Sí, eliminar'
+                )}
               </button>
             </div>
           </div>

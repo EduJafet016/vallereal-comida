@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Tenant } from '@/types';
-import { Lock, ShieldAlert } from 'lucide-react';
+import { Lock, ShieldAlert, Loader2 } from 'lucide-react';
 
 interface Props {
   tenant: Tenant;
@@ -10,62 +10,50 @@ interface Props {
   onAuthenticated: () => void;
 }
 
-const MAX_ATTEMPTS = 5;
-const LOCKOUT_TIME_MS = 15 * 60 * 1000;
-
 export function PinAuthCard({ tenant, token, onAuthenticated }: Props) {
   const [pinInput, setPinInput] = useState('');
-  const [failedAttempts, setFailedAttempts] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return parseInt(localStorage.getItem(`attempts_${tenant.id}`) || '0', 10);
-    }
-    return 0;
-  });
-  const [lockoutUntil, setLockoutUntil] = useState<number | null>(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem(`lockout_${tenant.id}`);
-      return stored ? parseInt(stored, 10) : null;
-    }
-    return null;
-  });
-  const [now, setNow] = useState(() => Date.now());
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isLockedOut, setIsLockedOut] = useState(false);
+  const [verifying, setVerifying] = useState(false);
 
-  useEffect(() => {
-    if (!lockoutUntil) return;
-
-    const tick = () => setNow(Date.now());
-    tick();
-
-    const intervalId = window.setInterval(tick, 60_000);
-    return () => window.clearInterval(intervalId);
-  }, [lockoutUntil]);
-
-  const isLockedOut = lockoutUntil !== null && now < lockoutUntil;
-  const remainingMinutes = isLockedOut
-    ? Math.ceil((lockoutUntil - now) / 60000)
-    : 0;
-
-  const handleVerifyPin = (e: React.FormEvent) => {
+  const handleVerifyPin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLockedOut) return;
+    if (isLockedOut || pinInput.length !== 4) return;
 
-    const validPin = tenant.admin_pin || '1234';
+    setErrorMsg('');
+    setVerifying(true);
 
-    if (pinInput.trim() === validPin) {
-      onAuthenticated();
-      localStorage.removeItem(`attempts_${tenant.id}`);
-      localStorage.removeItem(`lockout_${tenant.id}`);
-      localStorage.setItem(`auth_token_${token}`, 'true');
-    } else {
-      const nextAttempts = failedAttempts + 1;
-      setFailedAttempts(nextAttempts);
-      localStorage.setItem(`attempts_${tenant.id}`, nextAttempts.toString());
+    try {
+      const res = await fetch('/api/auth/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'tenant',
+          identifier: tenant.whatsapp_number,
+          pin: pinInput,
+        }),
+      });
 
-      if (nextAttempts >= MAX_ATTEMPTS) {
-        const lockoutTime = Date.now() + LOCKOUT_TIME_MS;
-        setLockoutUntil(lockoutTime);
-        localStorage.setItem(`lockout_${tenant.id}`, lockoutTime.toString());
+      const data = await res.json();
+
+      if (res.status === 429) {
+        setIsLockedOut(true);
+        setErrorMsg(data.error || 'Demasiados intentos fallidos. Espera 15 minutos.');
+        return;
       }
+
+      if (!res.ok) {
+        setErrorMsg(data.error || 'PIN incorrecto.');
+        setPinInput('');
+        return;
+      }
+
+      localStorage.setItem(`auth_token_${token}`, 'true');
+      onAuthenticated();
+    } catch {
+      setErrorMsg('Error de conexión al verificar el PIN.');
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -86,7 +74,7 @@ export function PinAuthCard({ tenant, token, onAuthenticated }: Props) {
 
       {isLockedOut ? (
         <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-xs font-semibold">
-          Demasiados intentos fallidos. Bloqueado por {remainingMinutes} min.
+          {errorMsg}
         </div>
       ) : (
         <form onSubmit={handleVerifyPin} className="space-y-3 max-w-xs mx-auto">
@@ -101,17 +89,22 @@ export function PinAuthCard({ tenant, token, onAuthenticated }: Props) {
             className="w-full text-center text-2xl font-mono text-gray-900 font-bold tracking-widest p-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
 
-          {failedAttempts > 0 && (
-            <p className="text-xs text-red-500 font-semibold">
-              PIN incorrecto. Intentos restantes: {MAX_ATTEMPTS - failedAttempts}
-            </p>
+          {errorMsg && (
+            <p className="text-xs text-red-500 font-semibold">{errorMsg}</p>
           )}
 
           <button
             type="submit"
-            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl text-sm transition-all shadow-md active:scale-[0.98]"
+            disabled={verifying || pinInput.length !== 4}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl text-sm transition-all shadow-md active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2"
           >
-            Ingresar
+            {verifying ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" /> Verificando...
+              </>
+            ) : (
+              'Ingresar'
+            )}
           </button>
         </form>
       )}

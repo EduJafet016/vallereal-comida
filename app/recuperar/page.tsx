@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import { KeyRound, Phone, ArrowRight, ShieldCheck, Check, Copy, ExternalLink, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
@@ -31,21 +30,22 @@ export default function RecoverLinkPage() {
     setLoading(true);
 
     try {
-      // Buscar en Supabase el registro que coincida con el WhatsApp y el PIN
-      const { data, error } = await supabase
-        .from('tenants')
-        .select('admin_token, name')
-        .eq('whatsapp_number', cleanPhone)
-        .eq('admin_pin', pin)
-        .maybeSingle();
+      const res = await fetch('/api/auth/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'tenant',
+          identifier: cleanPhone,
+          pin,
+        }),
+      });
 
-      if (error) {
-        console.error('Error al recuperar:', error);
-        setErrorMsg('Ocurrió un error al verificar los datos. Intenta nuevamente.');
-      } else if (!data) {
-        setErrorMsg('No se encontró ningún negocio registrado con ese número y PIN.');
+      const data = await res.json();
+
+      if (!res.ok) {
+        setErrorMsg(data.error || 'No se encontró ningún negocio registrado con ese número y PIN.');
       } else {
-        setRecoveredToken(data.admin_token);
+        setRecoveredToken(data.token);
       }
     } catch {
       setErrorMsg('Error de conexión al procesar la solicitud.');
@@ -94,7 +94,7 @@ export default function RecoverLinkPage() {
                   required
                   placeholder="Ej. 2281234567"
                   value={whatsappNumber}
-                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  onChange={(e) => setWhatsappNumber(e.target.value.replace(/\D/g, ''))}
                   className="w-full p-3 pl-10 border rounded-xl text-sm text-gray-900 font-medium placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 <Phone className="w-4 h-4 text-gray-400 absolute left-3 top-3.5" />
@@ -111,7 +111,7 @@ export default function RecoverLinkPage() {
                 required
                 placeholder="••••"
                 value={pin}
-                onChange={(e) => setPin(e.target.value)}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                 className="w-full p-3 border rounded-xl text-center text-lg font-mono text-gray-900 font-bold tracking-widest placeholder:text-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>

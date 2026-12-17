@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import { X, Store, Lock, Phone, ArrowRight, HelpCircle, PlusCircle, Loader2 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -47,59 +46,29 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
 
     setLoggingIn(true);
     try {
-      // 1. Verificar bloqueo por tiempo (3 intentos fallidos en los últimos 30 min)
-      const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-      const { count: failedAttempts } = await supabase
-        .from('login_attempts')
-        .select('*', { count: 'exact', head: true })
-        .eq('identifier', cleanPhone)
-        .eq('success', false)
-        .gt('attempted_at', thirtyMinutesAgo);
+      const res = await fetch('/api/auth/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'tenant',
+          identifier: cleanPhone,
+          pin: loginPin,
+        }),
+      });
 
-      if (failedAttempts && failedAttempts >= 3) {
-        setLoginError('Demasiados intentos fallidos. Tu cuenta está bloqueada por 30 minutos.');
+      const data = await res.json();
+
+      if (!res.ok) {
+        setLoginError(data.error || 'No se pudo iniciar sesión.');
         setLoggingIn(false);
         return;
       }
 
-      // 2. Buscar al comercio
-      const { data, error } = await supabase
-        .from('tenants')
-        .select('admin_token, admin_pin')
-        .eq('whatsapp_number', cleanPhone)
-        .single();
-
-      if (error || !data) {
-        setLoginError('No se encontró ningún negocio registrado con este número.');
-        setLoggingIn(false);
-        return;
-      }
-
-      // 3. Validar el PIN
-      if (data.admin_pin !== loginPin) {
-        // Registrar intento fallido
-        await supabase.from('login_attempts').insert({ identifier: cleanPhone, success: false });
-
-        const intentosRestantes = 2 - (failedAttempts || 0);
-        if (intentosRestantes > 0) {
-          setLoginError(`El PIN es incorrecto. Te quedan ${intentosRestantes} intento(s).`);
-        } else {
-          setLoginError('Has sido bloqueado por 30 minutos por seguridad.');
-        }
-
-        setLoggingIn(false);
-        return;
-      }
-
-      // 4. Si es correcto, registrar éxito para reiniciar métrica de fallos
-      await supabase.from('login_attempts').insert({ identifier: cleanPhone, success: true });
-
-      // Almacenamiento condicional según "Recuérdame" y registro del tenant activo actual
       const storage = rememberMe ? localStorage : sessionStorage;
-      storage.setItem(`auth_token_${data.admin_token}`, 'true');
-      storage.setItem('current_tenant_token', data.admin_token); 
+      storage.setItem(`auth_token_${data.token}`, 'true');
+      storage.setItem('current_tenant_token', data.token);
 
-      router.push(`/dashboard/${data.admin_token}`);
+      router.push(`/dashboard/${data.token}`);
       onClose();
     } catch {
       setLoginError('Error de conexión al intentar iniciar sesión.');
@@ -117,40 +86,32 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
       return;
     }
 
+    if (regPin.length !== 4) {
+      alert('El PIN debe ser de 4 dígitos.');
+      return;
+    }
+
     setRegistering(true);
     try {
-      const slug = regName
-        .toLowerCase()
-        .trim()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: regName,
+          phone: cleanPhone,
+          pin: regPin,
+          description: regDesc,
+        }),
+      });
 
-      const adminToken = crypto.randomUUID();
+      const data = await res.json();
 
-      const { data, error } = await supabase
-        .from('tenants')
-        .insert([
-          {
-            name: regName.trim(),
-            slug,
-            whatsapp_number: cleanPhone,
-            admin_pin: regPin,
-            admin_token: adminToken,
-            description: regDesc.trim() || null,
-            opening_time: '09:00',
-            closing_time: '21:00',
-            is_active: true,
-          },
-        ])
-        .select()
-        .single();
-
-      if (error) {
-        alert(`Error al registrar: ${error.message}`);
-      } else if (data) {
-        localStorage.setItem(`auth_token_${adminToken}`, 'true');
-        localStorage.setItem('current_tenant_token', adminToken);
-        router.push(`/dashboard/${adminToken}`);
+      if (!res.ok) {
+        alert(`Error al registrar: ${data.error}`);
+      } else {
+        localStorage.setItem(`auth_token_${data.admin_token}`, 'true');
+        localStorage.setItem('current_tenant_token', data.admin_token);
+        router.push(`/dashboard/${data.admin_token}`);
         onClose();
       }
     } catch (err: unknown) {

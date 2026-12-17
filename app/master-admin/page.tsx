@@ -3,10 +3,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { Tenant } from '@/types';
-import { 
-  ShieldCheck, Store, ExternalLink, LogOut, Lock, 
-  CheckCircle2, AlertCircle, Utensils, Search, Wrench, 
-  Phone, Briefcase, Layers 
+import {
+  ShieldCheck, Store, ExternalLink, LogOut, Lock,
+  CheckCircle2, AlertCircle, Utensils, Search, Wrench,
+  Phone, Briefcase
 } from 'lucide-react';
 
 interface ServiceProvider {
@@ -18,7 +18,6 @@ interface ServiceProvider {
   icon: string;
   created_at?: string;
   token?: string;
-  pin?: string;
 }
 
 export default function MasterAdminPage() {
@@ -26,7 +25,7 @@ export default function MasterAdminPage() {
   const [password, setPassword] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
-  
+
   // Pestaña activa del Master Admin ('tenants' para comida | 'services' para prestadores)
   const [activeTab, setActiveTab] = useState<'tenants' | 'services'>('tenants');
 
@@ -38,22 +37,22 @@ export default function MasterAdminPage() {
   const fetchTenants = useCallback(async () => {
     const { data, error } = await supabase
       .from('tenants')
-      .select('*')
+      .select('id, name, slug, whatsapp_number, admin_token, is_active, created_at')
       .order('created_at', { ascending: false });
 
     if (!error && data) {
-      setTenants(data);
+      setTenants(data as Tenant[]);
     }
   }, []);
 
   const fetchProviders = useCallback(async () => {
     const { data, error } = await supabase
       .from('service_providers')
-      .select('*')
+      .select('id, name, profession, description, phone, icon, created_at, token')
       .order('created_at', { ascending: false });
 
     if (!error && data) {
-      setProviders(data);
+      setProviders(data as ServiceProvider[]);
     }
   }, []);
 
@@ -321,7 +320,7 @@ export default function MasterAdminPage() {
 
                 <div className="text-xs text-gray-500 space-y-1 pt-2 border-t font-mono">
                   <p>📱 WhatsApp: {item.whatsapp_number}</p>
-                  <p>🔑 PIN: {item.admin_pin}</p>
+                  <p>🔑 PIN: •••• (Protegido)</p>
                 </div>
 
                 <div className="pt-2 flex gap-2">
@@ -382,8 +381,7 @@ export default function MasterAdminPage() {
                   <p className="flex items-center gap-1.5">
                     <Phone className="w-3.5 h-3.5 text-gray-400" /> WhatsApp: {provider.phone}
                   </p>
-                  {/* Ahora puedes ver el PIN del prestador de servicio */}
-                  <p>🔑 PIN: {provider.pin}</p>
+                  <p>🔑 PIN: •••• (Protegido)</p>
                 </div>
 
                 <div className="pt-2 flex gap-2">
@@ -403,17 +401,6 @@ export default function MasterAdminPage() {
                     title="Contactar por WhatsApp"
                   >
                     <Phone className="w-4 h-4 text-emerald-500" />
-                  </a>
-                </div>
-
-                <div className="pt-2 flex gap-2">
-                  <a
-                    href={`https://wa.me/${provider.phone}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-xl text-xs text-center transition-all flex items-center justify-center gap-1.5"
-                  >
-                    <Phone className="w-3.5 h-3.5 text-emerald-400" /> Contactar por WhatsApp
                   </a>
                 </div>
               </div>
